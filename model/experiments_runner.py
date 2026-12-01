@@ -248,14 +248,18 @@ def main():
     parser.add_argument("--seed_split", type=int, default=1337, help="Semilla para el split train/val")
     parser.add_argument("--epochs", type=int, default=80)
     parser.add_argument("--batch", type=int, default=12)
+    parser.add_argument("--tile_size", type=int, default=GC.tile_size, help="Lado del recorte en píxeles")
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--sampler", choices=["minority_oversampler","weighted","random"], default="minority_oversampler")
     parser.add_argument("--no_manual_boosts", action="store_true", help="Desactiva multiplicadores manuales a minoritarias")
     parser.add_argument("--runs_quick", action="store_true", help="Modo rápido: solo 1 semilla y 1 variante")
     args = parser.parse_args()
+    if args.tile_size <= 0 or args.tile_size % 32:
+        parser.error("--tile_size debe ser un múltiplo positivo de 32")
 
     # Config dinámico desde CLI
     GC.max_epochs = args.epochs
+    GC.tile_size = args.tile_size
     GC.train_batch = GC.val_batch = args.batch
     GC.lr = args.lr
 

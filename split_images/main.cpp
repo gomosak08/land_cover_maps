@@ -54,6 +54,8 @@ int main(int argc, char** argv){
 
     const int Wmsk = mskDs->GetRasterXSize();
     const int Hmsk = mskDs->GetRasterYSize();
+    const char* classIds = mskDs->GetMetadataItem("LAND_COVER_CLASS_IDS");
+    const bool alreadyMapped = classIds && string(classIds) == "0-6";
 
     // Región común (evita fallos si no coinciden tamaños globales)
     const int W = std::min(Wimg, Wmsk);
@@ -111,7 +113,10 @@ int main(int argc, char** argv){
                 for(int xx=0; xx<w; ++xx){
                     const int srcIdx = yy*w + xx;
                     const int dstIdx = yy*tileW + xx;
-                    uint8_t v = remap(mskTmp[srcIdx]);
+                    const int value = mskTmp[srcIdx];
+                    const uint8_t v = alreadyMapped
+                        ? static_cast<uint8_t>(value >= 0 && value <= 6 ? value : 0)
+                        : remap(value);
                     mskTile[dstIdx] = v;
                     if(v != 0) allZero = false;
                 }

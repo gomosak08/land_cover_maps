@@ -6,3 +6,5 @@ data
 /model/models
 /model/results
 *.npz
+__pycache__/
+/results/
