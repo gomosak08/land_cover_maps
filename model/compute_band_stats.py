@@ -13,24 +13,35 @@ def main(img_dir: str, out_path: str = "band_stats.npz", sample: int = 200):
     if sample and sample < len(files):
         files = random.sample(files, sample)
 
-    mean = None
-    std = None
-    n = 0
-    for f in files:
-        x = np.load(f).astype(np.float32)  # (C,H,W)
-        c = x.shape[0]
-        if mean is None:
-            mean = np.zeros(c, dtype=np.float64)
-            std  = np.zeros(c, dtype=np.float64)
-        x2 = x.reshape(c, -1)
-        mean += x2.mean(axis=1)
-        std  += x2.std(axis=1)
-        n += 1
+    write_band_stats(files, out_path)
 
-    mean /= n
-    std  /= n
+
+def write_band_stats(files, out_path):
+    total = None
+    squares = None
+    pixels = 0
+    for path in files:
+        tile = np.load(path, allow_pickle=False)
+        values = tile.reshape(tile.shape[0], -1).astype(np.float64)
+        if not np.isfinite(values).all():
+            raise ValueError(f"La imagen contiene valores inválidos: {path}")
+        band_sum = values.sum(axis=1)
+        band_squares = np.square(values).sum(axis=1)
+        if total is None:
+            total = band_sum
+            squares = band_squares
+        else:
+            total += band_sum
+            squares += band_squares
+        pixels += values.shape[1]
+
+    if not pixels:
+        raise ValueError("Se necesitan tiles de entrenamiento para calcular estadísticas.")
+    mean = total / pixels
+    std = np.sqrt(np.maximum(squares / pixels - np.square(mean), 0))
+    std[std == 0] = 1
     np.savez(out_path, mean=mean.astype(np.float32), std=std.astype(np.float32))
-    print(f"Saved stats to {out_path}\nmean[:5]={mean[:5]}\nstd[:5]={std[:5]}")
+
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()

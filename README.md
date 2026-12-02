@@ -20,6 +20,7 @@ La [guía de preprocesamiento](docs/preprocesamiento.md) cubre el flujo completo
 ## Entrenamiento
 
 ### Modelos
+- **`dual_branch`**: U-Net++ con ResNet34 para reflectancia e índices y una rama convolucional para las variables auxiliares. Fusiona ambas ramas en cinco escalas.
 - **`inflated`**: Unet++ con primera conv **inflada** a 25 canales (mantiene *encoder_weights* con réplica de filtros RGB).
 - **`projection`**: Conv **1×1** (25→3) + Unet++ preentrenado (aprovecha `encoder_weights='imagenet'`).
 
@@ -27,7 +28,7 @@ La [guía de preprocesamiento](docs/preprocesamiento.md) cubre el flujo completo
 - **Crops garantizados** hacia minoritarias con reintentos (`minority_center_prob` ~ 0.95, `min_minor_pixels`).
 - **CutMix condicionado**: inserta parches desde tiles que contienen minoritarias.
 - **Channel dropout** multibanda.
-- **Albumentations**: flips/rotaciones, `Affine`, `GridDistortion`, ruido gaussiano (según versión) y **Normalize** (con `band_stats.npz`).
+- **Albumentations**: flips/rotaciones, `Affine`, `GridDistortion`, ruido gaussiano proporcional a la desviación de cada banda y **Normalize** (con `band_stats.npz`).
 
 ### Samplers
 - `random`: muestreo uniforme (baseline).
@@ -41,9 +42,10 @@ La [guía de preprocesamiento](docs/preprocesamiento.md) cubre el flujo completo
 
 ### Ejecutar
 
-Consulta el [comando de entrenamiento con los tiles de 256 × 256](docs/preprocesamiento.md#6-entregar-los-datos-al-entrenamiento). Usa `--sampler weighted` o `--sampler minority_oversampler` para escoger el muestreo. `--runs_quick` reduce el número de variantes del modelo.
+El [comando de entrenamiento con los tiles de 256 × 256](docs/preprocesamiento.md#6-entregar-los-datos-al-entrenamiento) ejecuta una sola corrida con U-Net++ `dual_branch` y entropía cruzada ponderada por las frecuencias de entrenamiento. Para comparar con el encoder anterior usando la misma pérdida, agrega `--model_variant inflated`. Usa `--experimental` para comparar variantes y pérdidas, o `--runs_quick` para comparar únicamente las pérdidas con `inflated`.
 
-**Salida** en `results/`:
+**Salida** en `results/final/<modelo>/` para la corrida individual y en `results/` para las comparaciones:
+
 - `metrics_log.csv` y `metrics_log.xlsx` (hojas: `history`, `best_by_run`, `group_summary`).
 - `ckpt/VARIANTE-...-best.pth` (mejor checkpoint por run).
 

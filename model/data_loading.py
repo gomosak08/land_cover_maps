@@ -9,6 +9,11 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+if __package__:
+    from .tile_split import find_pairs, train_val_split
+else:
+    from tile_split import find_pairs, train_val_split
+
 # Albumentations (renombrado a 'alb' para evitar colisiones)
 import albumentations as alb
 from albumentations.pytorch import ToTensorV2
@@ -44,19 +49,19 @@ class NChannelChannelDropout:
 
 class GaussianNoiseManual(alb.ImageOnlyTransform):
     """
-    Ruido gaussiano para imágenes en escala [0,1], compatible con multiprocessing.
+    Ruido gaussiano proporcional a la desviación de cada banda.
     std ~ U(std_min, std_max)
     """
-    def __init__(self, std_min: float = 0.01, std_max: float = 0.05, always_apply=False, p: float = 0.3):
-        super().__init__(always_apply, p)
+    def __init__(self, band_std, std_min: float = 0.01, std_max: float = 0.05, p: float = 0.3):
+        super().__init__(p=p)
+        self.band_std = tuple(band_std)
         self.std_min = float(std_min)
         self.std_max = float(std_max)
 
     def apply(self, img, **params):
         std = float(np.random.uniform(self.std_min, self.std_max))
         noise = np.random.normal(0.0, std, size=img.shape).astype(img.dtype)
-        out = img + noise
-        return np.clip(out, 0.0, 1.0)
+        return img + noise * np.asarray(self.band_std, dtype=img.dtype)
 
 def build_transforms(mean, std):
     """
@@ -76,13 +81,7 @@ def build_transforms(mean, std):
         alb.GridDistortion(num_steps=5, distort_limit=0.2, p=0.2),
     ], p=1.0)
 
-    # Preferir GaussianNoise si está disponible en tu versión; si no, usar el transform manual
-    try:
-        noise_tf = alb.GaussianNoise(sigma_limit=(0.01, 0.05), mean=0, p=0.3)
-    except Exception:
-        noise_tf = GaussianNoiseManual(std_min=0.01, std_max=0.05, p=0.3)
-
-    aug_noise = alb.Compose([noise_tf], p=1.0)
+    aug_noise = alb.Compose([GaussianNoiseManual(std)], p=1.0)
 
     norm = alb.Compose([
         alb.Normalize(mean=mean, std=std, max_pixel_value=1.0),
@@ -97,53 +96,6 @@ def build_transforms(mean, std):
 # ======================================================
 # Helpers de datos: emparejar y dividir
 # ======================================================
-
-def find_pairs(img_dir: str, mask_dir: str, require_mask: bool = True) -> List[Tuple[str, str]]:
-    img_dir = Path(img_dir); mask_dir = Path(mask_dir)
-    img_paths = {p.stem: p for p in img_dir.glob('*.npy')}
-    mask_paths = {p.stem: p for p in mask_dir.glob('*.npy')}
-    keys = sorted(set(img_paths.keys()) & set(mask_paths.keys())) if require_mask else sorted(img_paths.keys())
-    pairs = []
-    for k in keys:
-        ip = img_paths[k]
-        mp = mask_paths.get(k, None)
-        if require_mask and mp is None:
-            continue
-        pairs.append((str(ip), str(mp)))
-    return pairs
-
-def stratify_key(mask_path: str, minority_set: set) -> int:
-    """0: sin minoritarias; 1: contiene alguna minoritaria."""
-    try:
-        m = np.load(mask_path)
-        return int(np.isin(m, list(minority_set)).any())
-    except Exception:
-        return 0
-
-def train_val_split(
-    pairs: List[Tuple[str, str]],
-    val_ratio: float = 0.2,
-    seed: int = 1337,
-    minority_classes: Optional[List[int]] = None,
-    stratify: bool = True
-) -> Tuple[List[Tuple[str, str]], List[Tuple[str, str]]]:
-    rng = random.Random(seed)
-    if stratify and minority_classes is not None:
-        minority_set = set(minority_classes)
-        group0, group1 = [], []
-        for ip, mp in pairs:
-            (group1 if stratify_key(mp, minority_set) == 1 else group0).append((ip, mp))
-        def split_group(group):
-            rng.shuffle(group); n_val = int(round(len(group) * val_ratio))
-            return group[n_val:], group[:n_val]
-        tr0, va0 = split_group(group0); tr1, va1 = split_group(group1)
-        train = tr0 + tr1; val = va0 + va1
-    else:
-        pairs = pairs.copy(); rng.shuffle(pairs)
-        n_val = int(round(len(pairs) * val_ratio))
-        val = pairs[:n_val]; train = pairs[n_val:]
-    rng.shuffle(train); rng.shuffle(val)
-    return train, val
 
 # Cache del split para consistencia entre train y val llamados por separado
 _SPLIT_CACHE: Dict[Tuple[str, str, float, int, Tuple[int, ...], bool], Tuple[List, List]] = {}
@@ -239,7 +191,7 @@ class MultiBandSegDataset(Dataset):
     def __getitem__(self, idx):
         ipath, mpath = self.samples[idx]
         img = np.load(ipath).astype(np.float32)  # (C,H,W), en [0,1] si ya normalizaste upstream
-        mask = np.load(mpath).astype(np.int64)   # (H,W)
+        mask = np.load(mpath)  # (H,W), conserva uint8 hasta convertir a tensor
 
         # Validación: un solo crop aleatorio sin forzar ni cutmix
         if not self.is_train:
@@ -275,7 +227,7 @@ class MultiBandSegDataset(Dataset):
             j = self._sample_index_with_minor()
             ip2, mp2 = self.samples[j]
             img2 = np.load(ip2).astype(np.float32)
-            mask2 = np.load(mp2).astype(np.int64)
+            mask2 = np.load(mp2)
 
             coords2 = np.argwhere(np.isin(mask2, list(self.minority)))
             if len(coords2) > 0:

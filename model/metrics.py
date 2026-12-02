@@ -131,3 +131,14 @@ def mean_iou(pred: torch.Tensor, target: torch.Tensor, num_classes: int,
     """
     per_cls = iou_per_class(pred, target, num_classes, ignore_index)
     return torch.nanmean(per_cls)
+
+
+def pixel_confusion(predictions, targets, num_classes):
+    """Filas de referencia y columnas de predicción."""
+    indices = targets * num_classes + predictions
+    return torch.bincount(indices.flatten(), minlength=num_classes ** 2).reshape(num_classes, num_classes)
+
+
+def confusion_iou(matrix):
+    correct = matrix.diag()
+    return correct / (matrix.sum(dim=1) + matrix.sum(dim=0) - correct)

@@ -4,7 +4,7 @@ import rasterio
 import argparse
 
 
-def load_raster_as_array(file_path):
+def load_raster_as_array(file_path, *, fill_nodata=False):
     """
     Loads a raster file into a NumPy array.
 
@@ -15,28 +15,7 @@ def load_raster_as_array(file_path):
         np.ndarray: Raster data as array (C, H, W).
     """
     with rasterio.open(file_path) as src:
-        return src.read()
-
-
-def preprocess_mask(mask):
-    """
-    Preprocess a mask by remapping values.
-
-    Args:
-        mask (np.ndarray): Input mask array.
-
-    Returns:
-        np.ndarray: Preprocessed mask.
-    """
-    mask = np.squeeze(mask)
-    value_map = {
-        -5: 0, 2: 1, 3: 1, 6: 1, 12: 1, 28: 3, 29: 2,
-        30: 5, 31: 6, 32: 4, 280: 3, 14: 1, 21: 3,
-        23: 3, 25: 3, 26: 3, 27: 3, 290: 2
-    }
-    for old_value, new_value in value_map.items():
-        mask[mask == old_value] = new_value
-    return mask
+        return src.read(masked=True).filled(0) if fill_nodata else src.read()
 
 
 def cut_borders(array, border_x, border_y):
@@ -153,16 +132,20 @@ def main(mask_path, data_path, image_dir, mask_dir, tile_width, tile_height):
     """
     Main pipeline:
         - Load raster mask and data
-        - Preprocess mask
+        - Read the already recoded mask
         - Handle NaN in data
         - Crop borders
         - Split into tiles
         - Save to .npy
     """
-    mask_array = load_raster_as_array(mask_path)
+    mask_array = load_raster_as_array(mask_path, fill_nodata=True)
     image_array = load_raster_as_array(data_path)
 
-    mask_array = preprocess_mask(mask_array)
+    if mask_array.shape[0] != 1:
+        raise ValueError("La máscara debe tener una banda recodificada con clases de 0 a 6.")
+    mask_array = mask_array[0]
+    if not np.isin(mask_array, np.arange(7)).all():
+        raise ValueError("La máscara debe estar recodificada con clases de 0 a 6.")
     image_array = np.nan_to_num(image_array)
 
     shape = image_array.shape  # (C, H, W)

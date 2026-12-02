@@ -62,25 +62,46 @@ data/entrenamiento/tiles_256/
 
 Cada nombre es el índice de su ventana en la cuadrícula, calculado por filas. Los saltos indican ventanas omitidas. Solo se conserva un tile si contiene algún píxel con RGB válido y etiqueta de clase 1 a 6. Los bordes incompletos se rellenan con ceros. El cargador actual espera etiquetas de 0 a 6, así que los píxeles sin etiqueta válida o sin RGB válido se guardan como clase 0 en los pares NumPy. Los valores inválidos de las bandas se rellenan con cero.
 
-## 5. Calcular estadísticas y pesos
+## 5. Preparar los tiles existentes
 
 ```bash
-python3 model/compute_band_stats.py --img_dir data/entrenamiento/tiles_256/img_data \
-  --out_path data/entrenamiento/tiles_256/band_stats.npz --sample 0
-python3 model/compute_class_weights.py --mask_dir data/entrenamiento/tiles_256/img_mask \
-  --num_classes 7 --out_json data/entrenamiento/tiles_256/class_weights.json
+python3 model/prepare_training.py
 ```
 
-El primer script calcula la media y el promedio de las desviaciones estándar de los tiles por banda para normalizar las entradas. El segundo cuenta píxeles por clase y calcula pesos con frecuencia mediana por defecto. Estos comandos usan todos los pares de la carpeta. Si ya separaste un conjunto de validación o prueba, calcula ambos archivos solo con los pares de entrenamiento.
+El script empareja los archivos de `img_data/` e `img_mask/` por nombre y verifica las dimensiones y las etiquetas. Las máscaras ya contienen los IDs de clase de 0 a 6. La partición de entrenamiento y validación es reproducible y se estratifica por presencia de clases minoritarias. Por defecto usa una proporción de validación de 0.2, la semilla 1337 y las clases minoritarias 4, 5 y 6.
+
+En la carpeta de los tiles se generan `band_stats.npz` con la media y la desviación estándar por banda y `class_weights.json` con los conteos y pesos por clase. Ambos archivos se calculan únicamente con los pares de entrenamiento. Para preparar otra carpeta, usa `--tiles_dir`.
 
 ## 6. Entregar los datos al entrenamiento
 
-Con las dependencias del [entrenamiento](../README.md) instaladas, usa los pares y los dos archivos de estadísticas:
+Con las dependencias del [entrenamiento](../README.md) instaladas, ejecuta:
 
 ```bash
-python3 model/experiments_runner.py --tile_size 256 \
-  --img_dir data/entrenamiento/tiles_256/img_data \
-  --mask_dir data/entrenamiento/tiles_256/img_mask \
-  --band_stats data/entrenamiento/tiles_256/band_stats.npz \
-  --class_weights data/entrenamiento/tiles_256/class_weights.json
+python3 model/experiments_runner.py --tiles_dir data/entrenamiento/tiles_256
 ```
+
+Por defecto el runner entrena un U-Net++ de dos ramas con entropía cruzada ponderada. ResNet34 recibe las primeras 14 bandas (reflectancia e índices) y una rama convolucional ligera recibe las 11 variables auxiliares. Las ramas se combinan en cinco escalas antes del decodificador. Usa los mismos tiles de 256 × 256, con el orden de bandas de la exportación de Earth Engine.
+
+El mejor checkpoint por mIoU de validación queda en `results/final/dual_branch/ckpt/` y las métricas en `results/final/dual_branch/`. Agrega `--model_variant inflated` para entrenar con el encoder anterior y la misma pérdida, o `--from_scratch` para inicializar el encoder sin descargar pesos de ImageNet.
+
+El runner recalcula los archivos del paso 5 automáticamente. Si los tiles y la partición siguen iguales, puedes reutilizar ambos archivos pasando `--band_stats` y `--class_weights`. Vuelve a calcularlos si cambias los tiles, el orden o la escala de las bandas, o la partición de entrenamiento. Los parámetros de partición son `--val_ratio`, `--seed_split` y `--minority`.
+
+Para entrenar la rama óptica con ResNet152 durante 80 épocas:
+
+```bash
+python3 -u model/experiments_runner.py --tiles_dir data/entrenamiento/tiles_256 \
+  --encoder resnet152 --epochs 80 --batch 2
+```
+
+Esta corrida escribe sus resultados en `results/final/dual_branch-resnet152/`. Se pueden reutilizar las estadísticas por banda y los pesos de clase del mismo conjunto y de la misma partición.
+
+Para probar SegFormer-B2 con los mismos tiles y la misma pérdida ponderada:
+
+```bash
+python3 -u model/experiments_runner.py --tiles_dir data/entrenamiento/tiles_256 \
+  --model_variant segformer_b2 --lr 1e-4 --epochs 40 --batch 12 --workers 0
+```
+
+MiT-B2 se inicializa con pesos de ImageNet. Los resultados quedan en
+`results/final/segformer_b2/` y el checkpoint se puede usar directamente con
+`model/evaluate_checkpoint.py`.

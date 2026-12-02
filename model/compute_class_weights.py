@@ -3,14 +3,21 @@ from pathlib import Path
 import argparse, json
 
 def main(mask_dir: str, num_classes: int, out_json: str = "class_weights.json", scheme: str = "median_freq"):
-    mdir = Path(mask_dir)
-    counts = np.zeros(num_classes, dtype=np.int64)
-    for p in mdir.glob("*.npy"):
-        y = np.load(p)  # (H,W) int mask
-        for c in range(num_classes):
-            counts[c] += (y == c).sum()
+    write_class_weights(Path(mask_dir).glob("*.npy"), num_classes, out_json, scheme)
 
-    freqs = counts / max(1, counts.sum())
+
+def write_class_weights(files, num_classes, out_json, scheme="median_freq"):
+    counts = np.zeros(num_classes, dtype=np.int64)
+    for p in files:
+        y = np.load(p, allow_pickle=False)
+        if not np.isin(y, np.arange(num_classes)).all():
+            raise ValueError(f"Etiquetas fuera de rango en {p}")
+        counts += np.bincount(y.astype(np.int64).ravel(), minlength=num_classes)
+
+    present = counts > 0
+    if not present.any():
+        raise ValueError("Se necesitan máscaras de entrenamiento para calcular pesos.")
+    freqs = counts[present] / counts.sum()
 
     if scheme == "median_freq":
         w = np.median(freqs[freqs>0]) / np.clip(freqs, 1e-12, None)
@@ -22,11 +29,10 @@ def main(mask_dir: str, num_classes: int, out_json: str = "class_weights.json", 
         raise ValueError("Unknown scheme")
 
     # normalize so mean ≈ 1 (keeps CE scale reasonable)
-    w = (w / w.mean()).astype(float)
-
-    json.dump({"counts": counts.tolist(), "weights": w.tolist()},
-              open(out_json, "w"))
-    print(f"Saved {out_json}\ncounts={counts}\nweights={w}")
+    weights = np.ones(num_classes, dtype=float)
+    weights[present] = w / w.mean()
+    with open(out_json, "w") as output:
+        json.dump({"counts": counts.tolist(), "weights": weights.tolist()}, output)
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()

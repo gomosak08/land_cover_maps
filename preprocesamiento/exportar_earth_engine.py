@@ -15,13 +15,13 @@ start = f'{year}-01-01'
 end   = f'{year}-12-31'
 out_crs = 'EPSG:6372'   # México LCC, cambia a 'EPSG:4326' si prefieres
 out_scale = 30          # m (SRTM a 30m; puedes 10m si quieres alinear con S2)
-export_desc = f"mexico_stack_{year}_WRSPR_033041_034041"
+export_desc = f"mexico_stack_{year}_WRSPR_033039"
 drive_folder = "gee_exports"
 
 # -----------------------
 # 1) AOI: dos frames por código WRSPR
 # -----------------------
-codes = ["032039"] #,"032038","032040","033038","033039","033040","033041","034039"]  # strings con ceros
+codes = ["033039"] #,"032039", "032038","032040","033038","033039","033040","033041","034039"]  # strings con ceros
 wrs = ee.FeatureCollection('users/pablo_avila/Conafor/WRS2_descending_Mex')
 sel = wrs.filter(ee.Filter.inList('WRSPR', codes))
 aoi = sel.geometry()
